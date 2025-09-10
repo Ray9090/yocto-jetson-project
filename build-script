@@ -1,0 +1,130 @@
+#!/bin/bash
+
+BASE_DIR=$(pwd)
+BUILD_DIR="${BASE_DIR}/build"
+DEPLOY_DIR="${BASE_DIR}/image"
+
+source openembedded-core/oe-init-build-env $BUILD_DIR
+
+LOCAL_CONF_CONTENT='
+PACKAGE_CLASSES ?= "package_ipk"
+EXTRA_IMAGE_FEATURES ?= "debug-tweaks"
+USER_CLASSES ?= "buildstats"
+PATCHRESOLVE = "noop"
+
+BB_DISKMON_DIRS ??= "\
+    STOPTASKS,${TMPDIR},1G,100K \
+    STOPTASKS,${DL_DIR},1G,100K \
+    STOPTASKS,${SSTATE_DIR},1G,100K \
+    STOPTASKS,/tmp,100M,100K \
+    HALT,${TMPDIR},100M,1K \
+    HALT,${DL_DIR},100M,1K \
+    HALT,${SSTATE_DIR},100M,1K \
+    HALT,/tmp,10M,1K"
+    
+PACKAGECONFIG:append:pn-qemu-system-native = " sdl"
+PACKAGECONFIG:append:pn-nativesdk-qemu = " sdl"
+CONF_VERSION = "2"
+
+#MACHINE ?= "jetson-orin-nano-devkit-nvme"
+#MACHINE ?= "p3768-0000-p3767-0004"
+
+MACHINE = "p3509-a02-p3767-0000"
+TNSPEC_BOOTDEV:p3509-a02-p3767-0000 = "nvme0n1p1"
+TEGRA_BOOTORDER_OVERLAY:p3509-a02-p3767-0000 = "BootOrderNvme.dtbo"
+
+DISTRO = "surfaceos"
+INHERIT +="rm_work"
+DISTRO_FEATURES = "x11 opengl "
+VIRTUAL-RUNTIME_init_manager = "systemd"
+DISTRO_FEATURES:append = " systemd seccomp"
+IMAGE_CLASSES += " image_types_tegra"
+IMAGE_FSTYPES = "tegraflash"
+
+IMAGE_FEATURES += "package-management ssh-server-openssh"
+EXTRA_IMAGE_FEATURES += "allow-empty-password"
+EXTRA_IMAGE_FEATURES += "empty-root-password"
+EXTRA_IMAGE_FEATURES += "allow-root-login"
+
+APT_ARGS = "-oDebug::pkgProblemResolver=true -oDebug::pkgDPkgPM=true"
+
+APPEND += " net.ifnames=0"
+
+IMAGE_INSTALL:append= " cuda-driver tegra-libraries-cuda gcc python3 \
+                        v4l-utils util-linux \
+                        dpkg coreutils tegra-mmapi tegra-mmapi-dev \
+                        i2c-tools bash dtc \
+                        pkgconfig \
+                        glibc libstdc++ libgcc \
+                        python3-pyserial \
+                        spidev-test spitools \
+                        kernel-module-spidev \
+                        lmsensors busybox kernel-devicetree \
+                        cmake systemd \
+                        systemd-conf openssh ethtool \
+			 linux-firmware kernel-modules lshw pciutils \
+			 packagegroup-core-buildessential \
+			 vim htop \
+			 network-config p7zip \
+			 libudev libusb1 g++ ninja git python3-pip \
+			 libgl gdb ffmpeg icu lsof minicom \
+"
+
+### for only development
+IMAGE_INSTALL:append= " gstreamer1.0-plugins-nvvideo4linux2 \
+			 gstreamer1.0-plugins-nvv4l2camerasrc \
+			 sudo apt \
+			 usbutils pciutils \
+			 nvme-cli fio hdparm \
+"
+PREFERRED_VERSION_libgpiod = "2.0"
+IMAGE_INSTALL:append= " libgpiod libgpiod-tools libgpiod-dev"
+
+
+### libusb
+#IMAGE_INSTALL:append = " tegra234-camera-vc-mipi-cam-overlay"
+
+LICENSE_FLAGS_ACCEPTED:append = " commercial"
+
+KERNEL_MODULE_AUTOLOAD += "spidev"
+KERNEL_DEVICETREE_APPLY_OVERLAYS = "tegra234-p3767-0000-p3509-a02-hdr40.dtbo"
+
+
+BB_NUMBER_THREADS = "4"
+PARALLEL_MAKE = "-j4"
+
+DEPLOY_DIR_IMAGE = "${TOPDIR}/image/"
+
+BBDEBUG = "yes"
+'
+
+BBLAYERS_CONF_CONTENT='
+LCONF_VERSION = "7"
+
+BBPATH = "${TOPDIR}"
+BBFILES ?= ""
+
+BBLAYERS ?= " \
+  ${TOPDIR}/../meta-vc \
+  ${TOPDIR}/../meta-tegra \
+  ${TOPDIR}/../meta-surfaceOS \
+  ${TOPDIR}/../openembedded-core/meta \
+  ${TOPDIR}/../meta-openembedded/meta-oe \
+  ${TOPDIR}/../meta-openembedded/meta-python \
+  ${TOPDIR}/../meta-openembedded/meta-networking \
+  ${TOPDIR}/../meta-openembedded/meta-filesystems \
+  ${TOPDIR}/../meta-inb \
+  ${TOPDIR}/../meta-baseboard \
+"
+'
+
+echo "${LOCAL_CONF_CONTENT}" > "${BUILD_DIR}/conf/local.conf"
+echo "${BBLAYERS_CONF_CONTENT}" > "${BUILD_DIR}/conf/bblayers.conf"
+
+bitbake-layers show-appends | grep tegra-bootfiles
+bitbake -e tegra-bootfiles | grep -E '(^MB2_BCT_MISC_DTS=)|SRC_URI=.*p3509-a02\.dts'
+bitbake -e tegra-bootfiles | grep FILESEXTRAPATHS=
+bitbake -e tegra-bootfiles | grep -E 'MB2_BCT_MISC_DTS=|SRC_URI='
+bitbake -c cleansstate tegra-bootfiles tegra-flashvars
+bitbake tegra-bootfiles
+bitbake core-image-full-cmdline
